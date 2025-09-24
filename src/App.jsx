@@ -29,36 +29,65 @@ function safeParseDate(value) {
 
 function detectColumns(row) {
   const keys = Object.keys(row || {});
+  const cleaned = keys.map(k => ({
+    orig: k,
+    key: ('' + k).replace(/^\uFEFF/, '').toLowerCase()
+  }));
+
+  const find = (pred, fallback) => (cleaned.find(c => pred(c.key)) || { orig: fallback }).orig;
+
   return {
-    dateKey: "timestamp",
-    amountKey: "amount_paid",
-    orderId: "order_id",
-    paymentId: "payment_id",
-    paymentMethod: "payment_method",
-    quantity: "quantity",
-    status: "status",
-    voucherCode: "voucher_code",
-    currency: "currency"
+    dateKey: find(k => /date|time|timestamp/.test(k), keys[0] || "timestamp"),
+    amountKey: find(k => /amount|paid|total/.test(k), keys[1] || "amount_paid"),
+    orderId: find(k => /order/.test(k), keys[2] || "order_id"),
+    paymentId: find(k => /payment[_ ]?id|paymentid/.test(k), keys[3] || "payment_id"),
+    paymentMethod: find(k => /method|payment[_ ]?method/.test(k), keys[4] || "payment_method"),
+    quantity: find(k => /qty|quantity|count/.test(k), keys[5] || "quantity"),
+    status: find(k => /status/.test(k), keys[6] || "status"),
+    voucherCode: find(k => /voucher|promo|coupon/.test(k), keys[7] || "voucher_code"),
+    currency: find(k => /currency|cur/.test(k), keys[8] || "currency")
   };
 }
 
 function normalizeRows(rows) {
   const firstValidRow = rows.find(r => Object.keys(r).length > 0);
   if (!firstValidRow) return [];
-
   const columns = detectColumns(firstValidRow);
+
+  // helper to clean numeric strings (remove currency symbols, commas)
+  const cleanNumber = (v) => {
+    if (v === undefined || v === null) return NaN;
+    const s = String(v).replace(/[^0-9.-]/g, "").trim();
+    return s === "" ? NaN : parseFloat(s);
+  };
+
+  // Heuristic: detect if amounts are in paise (integers ~100x larger)
+  const sampleAmounts = rows
+    .slice(0, 30)
+    .map(r => cleanNumber(r[columns.amountKey]))
+    .filter(n => !isNaN(n));
+  const maxSample = sampleAmounts.length ? Math.max(...sampleAmounts) : 0;
+  const assumePaise = maxSample > 100000 || (maxSample > 1000 && sampleAmounts.filter(n => n % 1 === 0).length === sampleAmounts.length);
 
   return rows
     .map(row => {
-      const date = safeParseDate(row[columns.dateKey]);
-      const amount = parseFloat(row[columns.amountKey] || 0) / 100; // Convert to rupees from paise
-      const orderId = row[columns.orderId];
-      const paymentId = row[columns.paymentId];
-      const paymentMethod = row[columns.paymentMethod];
-      const quantity = parseInt(row[columns.quantity] || 1);
-      const status = row[columns.status];
-      const voucherCode = row[columns.voucherCode] === "Null()" ? "-" : (row[columns.voucherCode] || "-");
-      const currency = row[columns.currency];
+      const rawDate = row[columns.dateKey];
+      const date = safeParseDate(rawDate);
+
+      let rawAmount = row[columns.amountKey];
+      let parsed = cleanNumber(rawAmount);
+      if (isNaN(parsed)) return null;
+
+      const amount = assumePaise ? parsed / 100 : parsed;
+
+      const orderId = row[columns.orderId] || "";
+      const paymentId = row[columns.paymentId] || "";
+      const paymentMethod = (row[columns.paymentMethod] || "").toString();
+      const quantity = parseInt(row[columns.quantity] || 1) || 1;
+      const status = row[columns.status] || "";
+      const voucherCodeRaw = row[columns.voucherCode];
+      const voucherCode = voucherCodeRaw === "Null()" ? "-" : (voucherCodeRaw || "-");
+      const currency = row[columns.currency] || null;
 
       if (!date || isNaN(amount)) return null;
 
