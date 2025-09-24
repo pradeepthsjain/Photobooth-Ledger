@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import * as XLSX from "xlsx";
 import Papa from "papaparse";
 import {
@@ -108,11 +108,27 @@ function normalizeRows(rows) {
 
 export default function App() {
   const [expenses, setExpenses] = useState([]);
+  const [dark, setDark] = useState(() => {
+    try {
+      return localStorage.getItem('photobooth-dark') === '1';
+    } catch (e) {
+      return false;
+    }
+  });
   const [filter, setFilter] = useState("All");
   const [customRange, setCustomRange] = useState({ from: "", to: "" });
   const [fileName, setFileName] = useState("");
   const [selectedDate, setSelectedDate] = useState(null);
   const [paymentView, setPaymentView] = useState('transactions');
+
+  // apply dark class on mount / when `dark` changes
+  useEffect(() => {
+    try {
+      if (dark) document.documentElement.classList.add('dark');
+      else document.documentElement.classList.remove('dark');
+      localStorage.setItem('photobooth-dark', dark ? '1' : '0');
+    } catch (e) {}
+  }, [dark]);
 
   const handleFile = (e) => {
     const file = e.target.files[0];
@@ -284,19 +300,29 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 p-2 sm:p-4">
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-900 dark:to-gray-800 p-2 sm:p-4 text-gray-900 dark:text-gray-100">
       <div className="max-w-7xl mx-auto space-y-3 sm:space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <h1 className="text-xl sm:text-3xl font-bold text-gray-800">
-            Expense Analytics
+          <h1 className="text-xl sm:text-3xl font-bold text-gray-800 dark:text-gray-100">
+            Sales Analytics
           </h1>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={() => setDark(d => !d)}
+              className="px-3 py-2 rounded-md bg-gray-100 dark:bg-gray-800 text-xs sm:text-sm text-gray-700 dark:text-gray-200 hover:opacity-90 transition"
+              aria-pressed={dark}
+              title="Toggle dark mode"
+            >
+              {dark ? 'Dark' : 'Light'}
+            </button>
+          </div>
           <div className="flex items-center text-xs sm:text-sm text-gray-500">
             Last updated: {format(new Date(), 'MMM dd, yyyy HH:mm')}
           </div>
         </div>
 
         {/* File Upload */}
-        <div className="bg-white p-3 sm:p-4 rounded-xl shadow-lg border border-gray-200/50 hover:border-blue-200/50 transition-all duration-300">
+  <div className="bg-white dark:bg-gray-800 p-3 sm:p-4 rounded-xl shadow-lg border border-gray-200/50 dark:border-gray-700 hover:border-blue-200/50 transition-all duration-300">
           <label className="cursor-pointer block text-center">
             <div className="flex items-center justify-center gap-3">
               <div className="p-2 bg-blue-50 rounded-full">
@@ -315,7 +341,7 @@ export default function App() {
         </div>
 
         {/* Filters */}
-        <div className="bg-white p-3 sm:p-4 rounded-xl shadow-lg border border-gray-200/50">
+  <div className="bg-white dark:bg-gray-800 p-3 sm:p-4 rounded-xl shadow-lg border border-gray-200/50 dark:border-gray-700">
           <div className="flex flex-wrap justify-center sm:justify-start gap-2 sm:gap-3 mb-4">
             {["All", "Day", "Week", "Month", "Custom"].map(f => (
               <button
@@ -387,14 +413,14 @@ export default function App() {
 
         {/* Summary Cards */}
         <div className="grid grid-cols-1 xs:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="bg-gradient-to-br from-indigo-50 to-white p-3 rounded-xl shadow-sm border border-indigo-100">
+          <div className="bg-gradient-to-br from-indigo-50 to-white dark:from-indigo-900 dark:to-gray-800 p-3 rounded-xl shadow-sm border border-indigo-100 dark:border-indigo-800">
             <div className="flex items-center gap-2 mb-2">
               <div className="p-1.5 bg-indigo-100 rounded-lg">
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-indigo-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                 </svg>
               </div>
-              <p className="text-xs font-medium text-indigo-600">Total Spending</p>
+              <p className="text-xs font-medium text-indigo-600">Total Earning</p>
             </div>
             <div>
               <p className="text-lg sm:text-xl font-bold text-gray-800 mb-0.5">{currencyFormatter(filteredExpenses.reduce((a, b) => a + b.amount, 0))}</p>
@@ -404,7 +430,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-gradient-to-br from-emerald-50 to-white p-3 sm:p-4 rounded-xl shadow-lg border border-emerald-100 hover:shadow-xl transition-shadow duration-300">
+          <div className="bg-gradient-to-br from-emerald-50 to-white dark:from-emerald-900 dark:to-gray-800 p-3 sm:p-4 rounded-xl shadow-lg border border-emerald-100 dark:border-emerald-800 hover:shadow-xl transition-shadow duration-300">
             <div className="flex items-center gap-3 mb-2">
               <div className="p-1.5 bg-emerald-100 rounded-lg">
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -423,7 +449,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-gradient-to-br from-violet-50 to-white p-3 sm:p-4 rounded-xl shadow-lg border border-violet-100 hover:shadow-xl transition-shadow duration-300">
+          <div className="bg-gradient-to-br from-violet-50 to-white dark:from-violet-900 dark:to-gray-800 p-3 sm:p-4 rounded-xl shadow-lg border border-violet-100 dark:border-violet-800 hover:shadow-xl transition-shadow duration-300">
             <div className="flex items-center gap-3 mb-2">
               <div className="p-1.5 bg-violet-100 rounded-lg">
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-violet-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -450,7 +476,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="bg-gradient-to-br from-amber-50 to-white p-3 sm:p-4 rounded-xl shadow-lg border border-amber-100 hover:shadow-xl transition-shadow duration-300">
+          <div className="bg-gradient-to-br from-amber-50 to-white dark:from-amber-900 dark:to-gray-800 p-3 sm:p-4 rounded-xl shadow-lg border border-amber-100 dark:border-amber-800 hover:shadow-xl transition-shadow duration-300">
             <div className="flex items-center gap-3 mb-2">
               <div className="p-1.5 bg-amber-100 rounded-lg">
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -472,7 +498,7 @@ export default function App() {
 
         {/* Charts */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 sm:gap-4 sm:mt-4">
-          <div className="bg-white p-2 sm:p-4 rounded-xl shadow-lg border border-gray-200/50 hover:border-blue-200/50 transition-all duration-300">
+          <div className="bg-white dark:bg-gray-800 p-2 sm:p-4 rounded-xl shadow-lg border border-gray-200/50 dark:border-gray-700 hover:border-blue-200/50 transition-all duration-300">
             <div className="flex justify-between items-center mb-3">
               <div>
                 <h2 className="text-base font-semibold bg-gradient-to-r from-blue-600 to-blue-800 bg-clip-text text-transparent">Spending Trend</h2>
@@ -528,7 +554,7 @@ export default function App() {
             </ResponsiveContainer>
           </div>
 
-          <div className="bg-white p-3 sm:p-4 rounded-xl shadow-lg border border-gray-200/50">
+          <div className="bg-white dark:bg-gray-800 p-3 sm:p-4 rounded-xl shadow-lg border border-gray-200/50 dark:border-gray-700">
             <div className="flex flex-col">
               <div className="flex justify-between items-center mb-4">
                 <div>
@@ -627,7 +653,7 @@ export default function App() {
         </div>
 
         {/* Quantity Analysis Section */}
-        <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-100 mt-6">
+  <div className="bg-white dark:bg-gray-800 p-6 rounded-lg shadow-sm border border-gray-100 dark:border-gray-700 mt-6">
           <h2 className="text-lg font-semibold mb-6">Quantity Analysis</h2>
 
           {/* Total Quantity Stats */}
@@ -705,7 +731,7 @@ export default function App() {
         </div>
 
         {/* Detailed Transactions Table */}
-        <div className="bg-white p-3 sm:p-6 rounded-xl shadow-lg border border-gray-200/50 hover:border-blue-200/50 transition-all duration-300 mt-6">
+  <div className="bg-white dark:bg-gray-800 p-3 sm:p-6 rounded-xl shadow-lg border border-gray-200/50 dark:border-gray-700 hover:border-blue-200/50 transition-all duration-300 mt-6">
           <div className="flex justify-between items-center mb-4">
             <div>
               <h2 className="text-lg font-semibold text-gray-800">Transaction Details</h2>
