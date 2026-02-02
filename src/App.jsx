@@ -22,8 +22,42 @@ const currencyFormatter = (value) =>
 function safeParseDate(value) {
   if (!value) return null;
   if (value instanceof Date && !isNaN(value)) return value;
+  
+  const dateStr = String(value).trim();
+  
+  // Handle Date("ISO_STRING") format from MongoDB/database exports
+  const dateObjMatch = dateStr.match(/^Date\("([^"]+)"\)$/);
+  if (dateObjMatch) {
+    const parsed = new Date(dateObjMatch[1]);
+    if (!isNaN(parsed)) return parsed;
+  }
+  
+  // Try standard Date parsing
   const iso = new Date(value);
   if (!isNaN(iso)) return iso;
+  
+  // Try parsing common date formats like DD/MM/YYYY or DD-MM-YYYY
+  const patterns = [
+    /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/, // DD/MM/YYYY or DD-MM-YYYY
+    /^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/  // YYYY/MM/DD or YYYY-MM-DD
+  ];
+  
+  for (const pattern of patterns) {
+    const match = dateStr.match(pattern);
+    if (match) {
+      const [, p1, p2, p3] = match;
+      // Try both DD/MM/YYYY and MM/DD/YYYY interpretations
+      const attempts = [
+        new Date(p3, p2 - 1, p1), // DD/MM/YYYY
+        new Date(p3, p1 - 1, p2), // MM/DD/YYYY
+        new Date(p1, p2 - 1, p3)  // YYYY/MM/DD
+      ];
+      for (const attempt of attempts) {
+        if (!isNaN(attempt)) return attempt;
+      }
+    }
+  }
+  
   return null;
 }
 
@@ -51,8 +85,14 @@ function detectColumns(row) {
 
 function normalizeRows(rows) {
   const firstValidRow = rows.find(r => Object.keys(r).length > 0);
-  if (!firstValidRow) return [];
+  if (!firstValidRow) {
+    console.error('No valid rows found in uploaded file');
+    return { data: [], errors: ['File appears to be empty or has no valid data'] };
+  }
   const columns = detectColumns(firstValidRow);
+  
+  console.log('Detected columns:', columns);
+  console.log('First row sample:', firstValidRow);
 
   // helper to clean numeric strings (remove currency symbols, commas)
   const cleanNumber = (v) => {
@@ -68,15 +108,31 @@ function normalizeRows(rows) {
     .filter(n => !isNaN(n));
   const maxSample = sampleAmounts.length ? Math.max(...sampleAmounts) : 0;
   const assumePaise = maxSample > 100000 || (maxSample > 1000 && sampleAmounts.filter(n => n % 1 === 0).length === sampleAmounts.length);
+  
+  console.log(`Paise detection: ${assumePaise}, max sample: ${maxSample}`);
 
-  return rows
-    .map(row => {
+  let failedRows = 0;
+  let dateErrors = 0;
+  let amountErrors = 0;
+  
+  const processed = rows
+    .map((row, index) => {
       const rawDate = row[columns.dateKey];
       const date = safeParseDate(rawDate);
 
       let rawAmount = row[columns.amountKey];
       let parsed = cleanNumber(rawAmount);
-      if (isNaN(parsed)) return null;
+      
+      if (!date) {
+        dateErrors++;
+        if (failedRows < 3) console.warn(`Row ${index + 1}: Invalid date "${rawDate}"`);
+      }
+      
+      if (isNaN(parsed)) {
+        amountErrors++;
+        if (failedRows < 3) console.warn(`Row ${index + 1}: Invalid amount "${rawAmount}"`);
+        return null;
+      }
 
       const amount = assumePaise ? parsed / 100 : parsed;
 
@@ -89,7 +145,10 @@ function normalizeRows(rows) {
       const voucherCode = voucherCodeRaw === "Null()" ? "-" : (voucherCodeRaw || "-");
       const currency = row[columns.currency] || null;
 
-      if (!date || isNaN(amount)) return null;
+      if (!date || isNaN(amount)) {
+        failedRows++;
+        return null;
+      }
 
       return {
         date: date.toISOString(),
@@ -104,6 +163,16 @@ function normalizeRows(rows) {
       };
     })
     .filter(Boolean);
+  
+  const errors = [];
+  if (dateErrors > 0) errors.push(`${dateErrors} rows have invalid dates`);
+  if (amountErrors > 0) errors.push(`${amountErrors} rows have invalid amounts`);
+  if (failedRows > 3) console.warn(`... and ${failedRows - 3} more rows failed validation`);
+  
+  console.log(`Successfully processed ${processed.length}/${rows.length} rows`);
+  if (errors.length > 0) console.warn('Errors found:', errors);
+  
+  return { data: processed, errors };
 }
 
 export default function App() {
@@ -120,6 +189,7 @@ export default function App() {
   const [fileName, setFileName] = useState("");
   const [selectedDate, setSelectedDate] = useState(null);
   const [paymentView, setPaymentView] = useState('transactions');
+  const [parseErrors, setParseErrors] = useState([]);
 
   // apply dark class on mount / when `dark` changes
   useEffect(() => {
@@ -134,24 +204,41 @@ export default function App() {
     const file = e.target.files[0];
     if (!file) return;
     setFileName(file.name);
+    setParseErrors([]);
 
     const reader = new FileReader();
     const ext = file.name.split(".").pop().toLowerCase();
 
     reader.onload = (evt) => {
       let data;
-      if (ext === "csv") {
-        const parsed = Papa.parse(evt.target.result, { header: true, skipEmptyLines: true });
-        data = parsed.data;
-      } else if (ext === "xlsx") {
-        const workbook = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
-        const sheet = workbook.Sheets[workbook.SheetNames[0]];
-        data = XLSX.utils.sheet_to_json(sheet);
-      } else {
-        alert("Unsupported file type");
-        return;
+      try {
+        if (ext === "csv") {
+          const parsed = Papa.parse(evt.target.result, { header: true, skipEmptyLines: true });
+          data = parsed.data;
+        } else if (ext === "xlsx") {
+          const workbook = XLSX.read(new Uint8Array(evt.target.result), { type: "array" });
+          const sheet = workbook.Sheets[workbook.SheetNames[0]];
+          data = XLSX.utils.sheet_to_json(sheet);
+        } else {
+          alert("Unsupported file type. Please upload .csv or .xlsx files.");
+          return;
+        }
+        
+        console.log(`Loaded ${data.length} rows from ${file.name}`);
+        const result = normalizeRows(data);
+        
+        if (result.data.length === 0) {
+          alert(`Failed to process any rows from "${file.name}".\n\nPossible issues:\n- Date format not recognized\n- Amount column has invalid values\n\nCheck browser console (F12) for details.`);
+          setParseErrors(result.errors);
+        } else if (result.errors.length > 0) {
+          setParseErrors(result.errors);
+        }
+        
+        setExpenses(result.data);
+      } catch (error) {
+        console.error('Error reading file:', error);
+        alert(`Error reading file: ${error.message}`);
       }
-      setExpenses(normalizeRows(data));
     };
 
     if (ext === "csv") reader.readAsText(file);
@@ -331,13 +418,32 @@ export default function App() {
                 </svg>
               </div>
               <div>
-                <div className="text-sm font-medium text-gray-700">
+                <div className="text-sm font-medium text-gray-700 dark:text-gray-300">
                   {fileName ? `Analyzing: ${fileName}` : "Drop CSV/Excel or click to browse"}
                 </div>
               </div>
             </div>
             <input type="file" accept=".csv,.xlsx" onChange={handleFile} className="hidden" />
           </label>
+          
+          {parseErrors.length > 0 && (
+            <div className="mt-3 p-3 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg">
+              <div className="flex items-start gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 text-yellow-600 dark:text-yellow-500 flex-shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                </svg>
+                <div className="flex-1">
+                  <p className="text-sm font-medium text-yellow-800 dark:text-yellow-200">Warning: Some rows couldn't be processed</p>
+                  <ul className="mt-1 text-xs text-yellow-700 dark:text-yellow-300 list-disc list-inside">
+                    {parseErrors.map((err, i) => <li key={i}>{err}</li>)}
+                  </ul>
+                  <p className="mt-2 text-xs text-yellow-600 dark:text-yellow-400">
+                    Press F12 to open browser console for detailed debugging info.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Filters */}
